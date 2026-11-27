@@ -1,0 +1,1987 @@
+import { ListView } from "std-widgets.slint";
+
+export struct DownloadItem {
+    id: int,
+    name: string,
+    status: string,
+    error: string,
+    progress: float,
+    size-text: string,
+    speed-text: string,
+    running: bool,
+    finished: bool,
+    category: string,
+    ext: string,
+    queued: bool,
+    failed: bool,
+}
+
+export struct DetailInfo {
+    id: int,
+    name: string,
+    path: string,
+    url: string,
+    size-text: string,
+    category: string,
+    status: string,
+    error: string,
+    added: string,
+    finished: bool,
+    shutdown: bool,
+}
+
+export struct LangOption {
+    code: string,
+    name: string,
+}
+
+// App logo, embedded at compile time and reused for the window icon, header and tray.
+export global Assets {
+    out property <image> logo: @image-url("../../../logo-64.png");
+}
+
+// All user-facing strings. Filled from Rust whenever the language changes.
+export global Tr {
+    in property <string> subtitle;
+    in property <string> chrome_extension;
+    in property <string> firefox_extension;
+    in property <string> settings;
+    in property <string> tab_all;
+    in property <string> tab_unfinished;
+    in property <string> tab_queue;
+    in property <string> tab_completed;
+    in property <string> clear_completed;
+    in property <string> cat_all;
+    in property <string> cat_music;
+    in property <string> cat_videos;
+    in property <string> cat_documents;
+    in property <string> cat_compressed;
+    in property <string> cat_programs;
+    in property <string> cat_images;
+    in property <string> cat_other;
+    in property <string> files_waiting;
+    in property <string> queue_running;
+    in property <string> queue_stopped;
+    in property <string> parallel_label;
+    in property <string> start_queue;
+    in property <string> stop_queue;
+    in property <string> no_downloads_in_category;
+    in property <string> empty_unfinished;
+    in property <string> empty_queue;
+    in property <string> empty_completed;
+    in property <string> empty_all;
+    in property <string> folder_label;
+    in property <string> change_folder;
+    in property <string> add_title;
+    in property <string> add_placeholder;
+    in property <string> cancel;
+    in property <string> add_to_queue;
+    in property <string> download;
+    in property <string> close;
+    in property <string> details_title;
+    in property <string> label_name;
+    in property <string> label_status;
+    in property <string> label_size;
+    in property <string> label_type;
+    in property <string> label_added;
+    in property <string> label_file_location;
+    in property <string> label_url;
+    in property <string> speed_limit_label;
+    in property <string> speed_limit_hint;
+    in property <string> detail_remove_note;
+    in property <string> remove_from_list;
+    in property <string> save_limit;
+    in property <string> settings_title;
+    in property <string> settings_download_location;
+    in property <string> settings_language;
+    in property <string> settings_theme;
+    in property <string> theme_dark;
+    in property <string> theme_light;
+    in property <string> btn_open;
+    in property <string> btn_folder;
+    in property <string> btn_pause;
+    in property <string> btn_resume;
+    in property <string> btn_retry;
+    in property <string> btn_start;
+    in property <string> btn_details;
+    in property <string> btn_remove;
+    in property <string> btn_cancel;
+    in property <string> status_completed;
+    in property <string> status_queued;
+    in property <string> status_failed;
+    in property <string> status_paused;
+    in property <string> status_waiting;
+    in property <string> status_starting;
+    in property <string> status_checking;
+    in property <string> status_downloading;
+    in property <string> status_pausing;
+    in property <string> status_cancelling;
+    in property <string> onboarding_welcome;
+    in property <string> onboarding_intro;
+    in property <string> onboarding_folder_title;
+    in property <string> onboarding_choose_folder;
+    in property <string> onboarding_no_folder;
+    in property <string> onboarding_language;
+    in property <string> onboarding_start;
+    in property <string> onboarding_folder_hint;
+    in property <string> tray_open;
+    in property <string> tray_exit;
+    in property <string> notify_queue_finished;
+    in property <string> notify_queue_empty;
+    in property <string> notify_file_not_found;
+    in property <string> notify_file_not_found_folder;
+    in property <string> notify_file_and_folder_not_found;
+    in property <string> detail_not_determined;
+    in property <string> detail_unknown;
+    in property <string> btn_queue_settings;
+    in property <string> queue_settings_title;
+    in property <string> schedule_enable;
+    in property <string> schedule_start_label;
+    in property <string> schedule_stop_label;
+    in property <string> schedule_hint;
+    in property <string> schedule_badge;
+    in property <string> queue_shutdown_label;
+    in property <string> shutdown_hint;
+    in property <string> save_schedule;
+    in property <string> detail_shutdown_label;
+    in property <string> detail_shutdown_queue_note;
+
+    public pure function status_text(code: string, error: string) -> string {
+        return code == "completed" ? status_completed
+            : code == "queued" ? status_queued
+            : code == "failed" ? (error == "" ? status_failed : status_failed + ": " + error)
+            : code == "paused" ? status_paused
+            : code == "waiting" ? status_waiting
+            : code == "starting" ? status_starting
+            : code == "checking" ? status_checking
+            : code == "downloading" ? status_downloading
+            : code == "pausing" ? status_pausing
+            : code == "cancelling" ? status_cancelling
+            : code;
+    }
+
+    public pure function category_name(c: string) -> string {
+        return c == "Music" ? cat_music
+            : c == "Videos" ? cat_videos
+            : c == "Documents" ? cat_documents
+            : c == "Compressed" ? cat_compressed
+            : c == "Programs" ? cat_programs
+            : c == "Images" ? cat_images
+            : c == "Other" ? cat_other
+            : c;
+    }
+}
+
+// Colors are defined here so text stays readable in both dark and light mode.
+export global Theme {
+    in-out property <bool> dark: true;
+
+    out property <color> bg: dark ? #1e1e1c : #f4f1ea;
+    out property <color> card: dark ? #d8cbb30f : #ffffffb8;
+    out property <color> field: dark ? #d8cbb318 : #ffffffd9;
+    out property <color> line: dark ? #d8cbb326 : #00000014;
+    out property <color> track: dark ? #d8cbb31a : #00000012;
+    out property <color> fg: dark ? #d8cbb3 : #2c2a26;
+    out property <color> fg-dim: dark ? #a89c84 : #6c675d;
+    out property <color> accent: dark ? #d8cbb3 : #2c2a26;
+    out property <color> accent-fg: dark ? #1e1e1c : #f4f1ea;
+    out property <color> success: dark ? #aeb89a : #5f7a3e;
+    out property <color> warning: dark ? #c9a86f : #a9742a;
+    out property <color> danger: dark ? #c97361 : #b0452f;
+    out property <color> danger-bg: dark ? #c9736120 : #b0452f1f;
+    out property <color> danger-fg: dark ? #d98b78 : #9c3a26;
+    out property <color> card-border: dark ? #d8cbb326 : #0000001f;
+    out property <color> hover: dark ? #d8cbb31c : #00000010;
+    out property <color> press: dark ? #d8cbb329 : #0000001c;
+    out property <color> border: dark ? #d8cbb326 : #0000001f;
+    out property <color> border-strong: dark ? #d8cbb36b : #0000003a;
+    out property <color> active-bg: dark ? #d8cbb316 : #00000012;
+    out property <color> soft-bg: dark ? #d8cbb31f : #ffffffcc;
+    out property <brush> shell: dark
+        ? @linear-gradient(160deg, #292825e4 0%, #1e1e1cd9 45%, #161614eb 100%)
+        : @linear-gradient(160deg, #fbf9f4f2 0%, #f4f1eaeb 45%, #efece3f5 100%);
+    out property <brush> gloss-soft: dark
+        ? @linear-gradient(180deg, #d8cbb314 0%, #d8cbb304 40%, #00000000 100%)
+        : @linear-gradient(180deg, #ffffff8c 0%, #ffffff2e 40%, #00000000 100%);
+    out property <brush> gloss-body: dark
+        ? @linear-gradient(135deg, #d8cbb312 0%, #d8cbb300 46%)
+        : @linear-gradient(135deg, #ffffff70 0%, #ffffff00 46%);
+    out property <brush> glow-body: dark
+        ? @linear-gradient(315deg, #d8cbb30a 0%, #00000000 52%)
+        : @linear-gradient(315deg, #ffffff59 0%, #00000000 52%);
+    out property <brush> hairline: dark
+        ? @linear-gradient(90deg, #d8cbb300 0%, #d8cbb333 50%, #d8cbb300 100%)
+        : @linear-gradient(90deg, #00000000 0%, #00000024 50%, #00000000 100%);
+    out property <brush> top-glow: dark
+        ? @linear-gradient(180deg, #d8cbb30a 0%, #00000000 100%)
+        : @linear-gradient(180deg, #ffffff80 0%, #00000000 100%);
+
+    public pure function category-color(c: string) -> color {
+        return c == "Music" ? (dark ? #c9bda3 : #8a6f3f)
+            : c == "Videos" ? (dark ? #a99d86 : #6f6350)
+            : c == "Documents" ? (dark ? #d8cbb3 : #4a453a)
+            : c == "Compressed" ? (dark ? #8f8674 : #5f594c)
+            : c == "Programs" ? (dark ? #b8ac94 : #756a52)
+            : c == "Images" ? (dark ? #c2b59c : #7a6b50)
+            : (dark ? #7d7466 : #8a8478);
+    }
+}
+
+component WindowButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> danger: false;
+    callback clicked();
+
+    width: 30px;
+    height: 30px;
+    border-radius: 5px;
+    background: root.danger
+        ? (touch.pressed ? #a85143cc : touch.has-hover ? #a8514399 : transparent)
+        : (touch.pressed ? Theme.press : touch.has-hover ? Theme.hover : transparent);
+
+    Text {
+        text: root.glyph;
+        font-family: "Segoe UI Symbol";
+        color: root.danger && touch.has-hover ? #f6e4dd : Theme.fg-dim;
+        font-size: 12px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WindowControls inherits HorizontalLayout {
+    spacing: 2px;
+    height: 30px;
+    cross-axis-alignment: center;
+
+    callback close-clicked();
+    callback minimize-clicked();
+    callback maximize-clicked();
+
+    WindowButton {
+        glyph: "−";
+        clicked => { root.minimize-clicked(); }
+    }
+
+    WindowButton {
+        glyph: "□";
+        clicked => { root.maximize-clicked(); }
+    }
+
+    WindowButton {
+        glyph: "✕";
+        danger: true;
+        clicked => { root.close-clicked(); }
+    }
+}
+
+component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <color> bg: Theme.field;
+    in property <color> fg: Theme.fg;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: touch.pressed ? root.bg.darker(0.25)
+        : touch.has-hover ? root.bg.brighter(0.12)
+        : root.bg;
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 7px;
+        background: touch.pressed ? transparent : Theme.gloss-soft;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.text;
+            color: root.fg;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 16px;
+    background: root.active ? Theme.active-bg : touch.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 15px;
+        padding-right: 15px;
+
+        Text {
+            text: root.text;
+            color: root.active ? Theme.fg : Theme.fg-dim;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <color> dot: Theme.fg-dim;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 14px;
+    background: root.active ? Theme.soft-bg : touch.has-hover ? Theme.field : Theme.card;
+    border-width: 1px;
+    border-color: root.active ? Theme.border-strong : Theme.line;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.dot;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.active ? Theme.fg : Theme.fg-dim;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component LangChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.active ? Theme.accent : touch.has-hover ? Theme.field : Theme.card;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.line;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.text;
+            color: root.active ? Theme.accent-fg : Theme.fg;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Wrapping grid of language buttons.
+component LangPicker inherits Rectangle {
+    in property <[LangOption]> options;
+    in property <string> current;
+    callback pick(string);
+
+    height: 112px;
+    background: transparent;
+
+    FlexboxLayout {
+        spacing: 8px;
+        flex-direction: row;
+        flex-wrap: wrap;
+        alignment: start;
+        cross-axis-alignment: start;
+
+        for opt in root.options: LangChip {
+            text: opt.name;
+            active: root.current == opt.code;
+            clicked => { root.pick(opt.code); }
+        }
+    }
+}
+
+component UrlInput inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder;
+    in property <bool> autofocus: false;
+    callback accepted(string);
+
+    height: 44px;
+    border-radius: 10px;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.line;
+
+    init => {
+        if root.autofocus {
+            ti.focus();
+        }
+    }
+
+    Rectangle {
+        x: 14px;
+        width: parent.width - 28px;
+        height: parent.height;
+
+        ti := TextInput {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            single-line: true;
+            font-size: 14px;
+            color: Theme.fg;
+            vertical-alignment: center;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.accent-fg;
+            accepted => { root.accepted(self.text); }
+        }
+
+        if ti.text == "": Text {
+            text: root.placeholder;
+            color: Theme.fg-dim;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component CopyBox inherits Rectangle {
+    in property <string> value;
+
+    height: 52px;
+    border-radius: 8px;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: Theme.card-border;
+
+    TextInput {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 20px;
+        height: parent.height - 16px;
+        text: root.value;
+        read-only: true;
+        wrap: word-wrap;
+        font-size: 12px;
+        color: Theme.fg;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.accent-fg;
+    }
+}
+
+component InfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 12px;
+
+    Text {
+        text: root.label;
+        color: Theme.fg-dim;
+        font-size: 12px;
+        width: 100px;
+        vertical-alignment: top;
+    }
+
+    Text {
+        text: root.value;
+        color: Theme.fg;
+        font-size: 13px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+component Modal inherits Rectangle {
+    callback dismiss();
+    background: #000000cc;
+
+    TouchArea {
+        clicked => { root.dismiss(); }
+    }
+
+    @children
+}
+
+component DownloadRow inherits Rectangle {
+    in property <DownloadItem> item;
+    callback pause();
+    callback resume();
+    callback cancel();
+    callback open-file();
+    callback show-folder();
+    callback details();
+    callback remove();
+
+    height: 88px;
+
+    property <color> cat-color: Theme.category-color(item.category);
+    property <color> state-color:
+        item.finished ? Theme.success
+        : item.failed ? Theme.danger
+        : item.running ? Theme.accent
+        : item.status == "paused" ? Theme.warning
+        : Theme.fg-dim;
+
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 80px;
+        background: Theme.card;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.card-border;
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 10px;
+            background: Theme.gloss-soft;
+        }
+
+        Rectangle {
+            width: parent.width;
+            height: 1px;
+            background: Theme.hairline;
+        }
+
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+
+            // File type icon
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 42px;
+                    height: 42px;
+                    border-radius: 9px;
+                    background: root.cat-color.with-alpha(0.12);
+
+                    Text {
+                        text: item.ext;
+                        color: root.cat-color;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Name, progress, status
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+
+                Text {
+                    text: item.name;
+                    color: Theme.fg;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.track;
+
+                    Rectangle {
+                        x: 0;
+                        y: 0;
+                        height: parent.height;
+                        width: parent.width * clamp(item.progress, 0, 1);
+                        border-radius: 3px;
+                        background: root.state-color;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: Tr.status_text(item.status, item.error);
+                        overflow: elide;
+                        max-width: 300px;
+                        color: root.state-color;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: item.speed-text != "" ? item.size-text + "  ·  " + item.speed-text : item.size-text;
+                        color: Theme.fg-dim;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: "\{Math.round(item.progress * 100)}%";
+                        color: Theme.fg-dim;
+                        font-size: 11px;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+
+            // Buttons
+            VerticalLayout {
+                alignment: center;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    // Finished
+                    if item.finished: AppButton {
+                        text: Tr.btn_open;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => { root.open-file(); }
+                    }
+                    if item.finished: AppButton {
+                        text: Tr.btn_folder;
+                        clicked => { root.show-folder(); }
+                    }
+
+                    // Not finished
+                    if !item.finished && item.running: AppButton {
+                        text: Tr.btn_pause;
+                        clicked => { root.pause(); }
+                    }
+                    if !item.finished && !item.running: AppButton {
+                        text: item.failed ? Tr.btn_retry : item.queued ? Tr.btn_start : Tr.btn_resume;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => { root.resume(); }
+                    }
+
+                    AppButton {
+                        text: Tr.btn_details;
+                        clicked => { root.details(); }
+                    }
+
+                    if item.finished: AppButton {
+                        text: Tr.btn_remove;
+                        bg: Theme.danger-bg;
+                        fg: Theme.danger-fg;
+                        clicked => { root.remove(); }
+                    }
+                    if !item.finished: AppButton {
+                        text: item.failed ? Tr.btn_remove : Tr.btn_cancel;
+                        bg: Theme.danger-bg;
+                        fg: Theme.danger-fg;
+                        clicked => { root.cancel(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Droven";
+    icon: Assets.logo;
+    no-frame: true;
+    resize-border-width: 8px;
+    preferred-width: 1040px;
+    preferred-height: 780px;
+    min-width: 780px;
+    min-height: 680px;
+    background: Theme.shell;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+
+    in-out property <[DownloadItem]> downloads;
+    in-out property <string> status-text;
+    in-out property <string> download-dir;
+    in-out property <int> filter: 0; // 0 all, 1 unfinished, 2 queue, 3 completed
+    in-out property <bool> show-add: false;
+    in-out property <bool> show-detail: false;
+    in-out property <DetailInfo> detail;
+    in-out property <string> detail-limit;
+    in-out property <bool> detail-shutdown: false;
+    in-out property <bool> show-queue-settings: false;
+    in-out property <string> schedule-start;
+    in-out property <string> schedule-stop;
+    in-out property <bool> schedule-enabled: false;
+    in-out property <bool> queue-shutdown: false;
+    in-out property <bool> queue-running: false;
+    in-out property <int> queued-count: 0;
+    in-out property <int> max-parallel: 3;
+    in-out property <string> cat-filter: "";
+    in-out property <bool> show-info: false;
+    in-out property <string> info-title;
+    in-out property <string> info-text;
+
+    // Settings + first-run screen
+    in-out property <bool> show-settings: false;
+    in-out property <bool> onboarding: false;
+    in-out property <bool> onboarding-folder-chosen: false;
+    in-out property <string> onboarding-dir;
+    in-out property <[LangOption]> languages;
+    in-out property <string> language: "en";
+
+    changed filter => { root.filter-changed(root.filter); }
+
+    callback add-download(string);
+    callback pause-download(int);
+    callback resume-download(int);
+    callback cancel-download(int);
+    callback open-file(int);
+    callback show-folder(int);
+    callback show-details(int);
+    callback remove-download(int);
+    callback clear-finished();
+    callback save-limit(int, string);
+    callback set-item-shutdown(int, bool);
+    callback save-queue-schedule(bool, string, string, bool);
+    callback filter-changed(int);
+    callback add-to-queue(string);
+    callback toggle-queue();
+    callback set-max-parallel(int);
+    callback category-changed(string);
+    callback install-extension();
+    callback install-firefox();
+    callback change-folder();
+    callback open-url(string);
+    callback set-language(string);
+    callback set-theme(bool);
+    callback pick-onboarding-folder();
+    callback finish-onboarding();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.gloss-body;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.glow-body;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 1px;
+        background: Theme.hairline;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 180px;
+        background: Theme.top-glow;
+    }
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 42px;
+        background: transparent;
+
+        WindowMoveArea {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+        }
+
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            padding-left: 16px;
+            padding-right: 8px;
+            cross-axis-alignment: center;
+
+            Text {
+                text: "Droven";
+                color: Theme.fg-dim;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            WindowControls {
+                close-clicked => { root.close(); }
+                minimize-clicked => { root.minimized = true; }
+                maximize-clicked => { root.maximized = !root.maximized; }
+            }
+        }
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: transparent;
+    }
+
+    // ---------- First run: choose folder + language ----------
+    if root.onboarding: Rectangle {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 30px;
+            alignment: center;
+
+            Rectangle {
+                width: min(640px, parent.width - 20px);
+                height: min(620px, parent.height - 20px);
+                background: Theme.card;
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.card-border;
+
+                Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    border-radius: 18px;
+                    background: Theme.gloss-soft;
+                }
+
+                VerticalLayout {
+                    padding: 30px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        spacing: 14px;
+
+                        Image {
+                            source: Assets.logo;
+                            width: 50px;
+                            height: 50px;
+                            image-fit: contain;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: Tr.onboarding_welcome;
+                                color: Theme.fg;
+                                font-size: 22px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: Tr.subtitle;
+                                color: Theme.fg-dim;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: Tr.onboarding_intro;
+                        color: Theme.fg-dim;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.line;
+                    }
+
+                    Text {
+                        text: Tr.onboarding_folder_title;
+                        color: Theme.fg;
+                        font-size: 14px;
+                        font-weight: 700;
+                    }
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 10px;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.onboarding-folder-chosen ? root.onboarding-dir : Tr.onboarding_no_folder;
+                                color: root.onboarding-folder-chosen ? Theme.fg : Theme.fg-dim;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        AppButton {
+                            text: Tr.onboarding_choose_folder;
+                            clicked => { root.pick-onboarding-folder(); }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Tr.onboarding_folder_hint;
+                            color: Theme.fg-dim;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Text {
+                        text: Tr.onboarding_language;
+                        color: Theme.fg;
+                        font-size: 14px;
+                        font-weight: 700;
+                    }
+
+                    LangPicker {
+                        options: root.languages;
+                        current: root.language;
+                        pick(code) => { root.set-language(code); }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.line;
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+
+                        AppButton {
+                            text: Tr.onboarding_start;
+                            bg: root.onboarding-folder-chosen ? Theme.accent : Theme.field;
+                            fg: root.onboarding-folder-chosen ? Theme.accent-fg : Theme.fg-dim;
+                            clicked => {
+                                if root.onboarding-folder-chosen {
+                                    root.finish-onboarding();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.onboarding: VerticalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        padding-bottom: 22px;
+        padding-top: 56px;
+        spacing: 16px;
+
+        // Header
+        HorizontalLayout {
+            spacing: 12px;
+
+            VerticalLayout {
+                alignment: center;
+
+                Image {
+                    source: Assets.logo;
+                    width: 40px;
+                    height: 40px;
+                    image-fit: contain;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: "Droven";
+                    color: Theme.fg;
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: Tr.subtitle;
+                    color: Theme.fg-dim;
+                    font-size: 11px;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    AppButton {
+                        text: Tr.chrome_extension;
+                        clicked => { root.install-extension(); }
+                    }
+
+                    AppButton {
+                        text: Tr.firefox_extension;
+                        clicked => { root.install-firefox(); }
+                    }
+
+                    AppButton {
+                        text: Tr.settings;
+                        clicked => { root.show-settings = true; }
+                    }
+                    // "+" button: open the paste-link dialog
+                    Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: add-touch.pressed ? Theme.accent.darker(0.25)
+                            : add-touch.has-hover ? Theme.accent.darker(0.08)
+                            : Theme.accent;
+
+                        Text {
+                            text: "+";
+                            color: Theme.accent-fg;
+                            font-size: 26px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        add-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.show-add = true; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tabs
+        HorizontalLayout {
+            spacing: 6px;
+
+            TabButton {
+                text: Tr.tab_all;
+                active: root.filter == 0;
+                clicked => { root.filter = 0; }
+            }
+
+            TabButton {
+                text: Tr.tab_unfinished;
+                active: root.filter == 1;
+                clicked => { root.filter = 1; }
+            }
+
+            TabButton {
+                text: Tr.tab_queue;
+                active: root.filter == 2;
+                clicked => { root.filter = 2; }
+            }
+
+            TabButton {
+                text: Tr.tab_completed;
+                active: root.filter == 3;
+                clicked => { root.filter = 3; }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            AppButton {
+                text: Tr.clear_completed;
+                clicked => { root.clear-finished(); }
+            }
+        }
+
+        // File category filter (applies to every tab)
+        HorizontalLayout {
+            spacing: 6px;
+
+            Chip {
+                text: Tr.cat_all;
+                active: root.cat-filter == "";
+                clicked => { root.cat-filter = ""; root.category-changed(""); }
+            }
+
+            for cat in ["Music", "Videos", "Documents", "Compressed", "Programs", "Images", "Other"]: Chip {
+                text: Tr.category_name(cat);
+                dot: Theme.category-color(cat);
+                active: root.cat-filter == cat;
+                clicked => { root.cat-filter = cat; root.category-changed(cat); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+
+        // Queue panel (only visible on the Queue tab)
+        if root.filter == 2: Rectangle {
+            height: 64px;
+            background: Theme.card;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: 10px;
+                background: Theme.gloss-soft;
+            }
+
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 16px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+
+                    Text {
+                        text: "\{root.queued-count} " + Tr.files_waiting;
+                        color: Theme.fg;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: root.schedule-enabled ? Tr.schedule_badge : (root.queue-running ? Tr.queue_running : Tr.queue_stopped);
+                        color: Theme.fg-dim;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: Tr.parallel_label;
+                            color: Theme.fg-dim;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+
+                        AppButton {
+                            text: "-";
+                            clicked => { root.set-max-parallel(root.max-parallel - 1); }
+                        }
+
+                        Text {
+                            text: "\{root.max-parallel}";
+                            color: Theme.fg;
+                            font-size: 15px;
+                            font-weight: 700;
+                            width: 22px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        AppButton {
+                            text: "+";
+                            clicked => { root.set-max-parallel(root.max-parallel + 1); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    AppButton {
+                        text: Tr.btn_queue_settings;
+                        clicked => { root.show-queue-settings = true; }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    AppButton {
+                        text: root.queue-running ? Tr.stop_queue : Tr.start_queue;
+                        bg: root.queue-running ? Theme.danger-bg : Theme.accent;
+                        fg: root.queue-running ? Theme.danger-fg : Theme.accent-fg;
+                        clicked => { root.toggle-queue(); }
+                    }
+                }
+            }
+        }
+
+        // Download list (newest first)
+        Rectangle {
+            vertical-stretch: 1;
+
+            ListView {
+                for item in root.downloads: DownloadRow {
+                    item: item;
+                    pause => { root.pause-download(item.id); }
+                    resume => { root.resume-download(item.id); }
+                    cancel => { root.cancel-download(item.id); }
+                    open-file => { root.open-file(item.id); }
+                    show-folder => { root.show-folder(item.id); }
+                    details => { root.show-details(item.id); }
+                    remove => { root.remove-download(item.id); }
+                }
+            }
+
+            if root.downloads.length == 0: Text {
+                text: root.cat-filter != "" ? Tr.no_downloads_in_category + " " + Tr.category_name(root.cat-filter) + "."
+                    : root.filter == 1 ? Tr.empty_unfinished
+                    : root.filter == 2 ? Tr.empty_queue
+                    : root.filter == 3 ? Tr.empty_completed
+                    : Tr.empty_all;
+                color: Theme.fg-dim;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // Footer
+        VerticalLayout {
+            spacing: 10px;
+
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            if root.status-text != "": Text {
+                text: root.status-text;
+                color: Theme.fg-dim;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: Tr.folder_label + root.download-dir;
+                    color: Theme.fg-dim;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                AppButton {
+                    text: Tr.change_folder;
+                    clicked => { root.change-folder(); }
+                }
+            }
+        }
+    }
+
+    // ---------- Dialog: add link ----------
+    if root.show-add: Modal {
+        dismiss => { root.show-add = false; }
+
+        Rectangle {
+            width: min(520px, parent.width - 40px);
+            height: 200px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 - 40px;
+            background: Theme.card;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: 14px;
+                background: Theme.gloss-soft;
+            }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: Tr.add_title;
+                    color: Theme.fg;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+
+                add-input := UrlInput {
+                    autofocus: true;
+                    placeholder: Tr.add_placeholder;
+                    accepted(t) => {
+                        root.add-download(t);
+                        root.show-add = false;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    AppButton {
+                        text: Tr.cancel;
+                        clicked => { root.show-add = false; }
+                    }
+
+                    AppButton {
+                        text: Tr.add_to_queue;
+                        clicked => {
+                            root.add-to-queue(add-input.text);
+                            root.show-add = false;
+                        }
+                    }
+
+                    AppButton {
+                        text: Tr.download;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => {
+                            root.add-download(add-input.text);
+                            root.show-add = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Dialog: information / instructions ----------
+    if root.show-info: Modal {
+        dismiss => { root.show-info = false; }
+
+        Rectangle {
+            width: min(660px, parent.width - 40px);
+            height: min(540px, parent.height - 40px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: 14px;
+                background: Theme.gloss-soft;
+            }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: root.info-title;
+                    color: Theme.fg;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: root.info-text;
+                    color: Theme.fg;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                    vertical-alignment: top;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+
+                    AppButton {
+                        text: Tr.close;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => { root.show-info = false; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Dialog: file details ----------
+    if root.show-detail: Modal {
+        dismiss => { root.show-detail = false; }
+
+        Rectangle {
+            width: min(600px, parent.width - 40px);
+            height: min(580px, parent.height - 40px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: 14px;
+                background: Theme.gloss-soft;
+            }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                Text {
+                    text: Tr.details_title;
+                    color: Theme.fg;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+
+                InfoRow {
+                    label: Tr.label_name;
+                    value: root.detail.name;
+                }
+
+                InfoRow {
+                    label: Tr.label_status;
+                    value: Tr.status_text(root.detail.status, root.detail.error);
+                }
+
+                InfoRow {
+                    label: Tr.label_size;
+                    value: root.detail.size-text;
+                }
+
+                InfoRow {
+                    label: Tr.label_type;
+                    value: Tr.category_name(root.detail.category);
+                }
+
+                InfoRow {
+                    label: Tr.label_added;
+                    value: root.detail.added;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    Text {
+                        text: Tr.label_file_location;
+                        color: Theme.fg-dim;
+                        font-size: 12px;
+                    }
+
+                    CopyBox {
+                        value: root.detail.path;
+                        height: 46px;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    Text {
+                        text: Tr.label_url;
+                        color: Theme.fg-dim;
+                        font-size: 12px;
+                    }
+
+                    CopyBox {
+                        value: root.detail.url;
+                        height: 68px;
+                    }
+                }
+
+                // Speed limit: only for unfinished downloads
+                if !root.detail.finished: HorizontalLayout {
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: Tr.speed_limit_label;
+                            color: Theme.fg;
+                            font-size: 13px;
+                        }
+
+                        Text {
+                            text: Tr.speed_limit_hint;
+                            color: Theme.fg-dim;
+                            font-size: 11px;
+                        }
+                    }
+
+                    UrlInput {
+                        width: 140px;
+                        placeholder: "0";
+                        text <=> root.detail-limit;
+                    }
+                }
+
+                if !root.detail.finished: VerticalLayout {
+                    spacing: 4px;
+
+                    LangChip {
+                        text: Tr.detail_shutdown_label;
+                        active: root.detail-shutdown && !root.queue-shutdown;
+                        clicked => {
+                            if (!root.queue-shutdown) {
+                                root.detail-shutdown = !root.detail-shutdown;
+                                root.set-item-shutdown(root.detail.id, root.detail-shutdown);
+                            }
+                        }
+                    }
+
+                    if root.queue-shutdown: Text {
+                        text: Tr.detail_shutdown_queue_note;
+                        color: Theme.fg-dim;
+                        font-size: 11px;
+                    }
+                }
+
+                if root.detail.finished: Text {
+                    text: Tr.detail_remove_note;
+                    color: Theme.fg-dim;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    if root.detail.finished: AppButton {
+                        text: Tr.remove_from_list;
+                        bg: Theme.danger-bg;
+                        fg: Theme.danger-fg;
+                        clicked => {
+                            root.remove-download(root.detail.id);
+                            root.show-detail = false;
+                        }
+                    }
+                    AppButton {
+                        text: Tr.close;
+                        clicked => { root.show-detail = false; }
+                    }
+
+                    if !root.detail.finished: AppButton {
+                        text: Tr.save_limit;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => {
+                            root.save-limit(root.detail.id, root.detail-limit);
+                            root.show-detail = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Dialog: queue settings ----------
+    if root.show-queue-settings: Modal {
+        dismiss => { root.show-queue-settings = false; }
+
+        Rectangle {
+            width: min(540px, parent.width - 40px);
+            height: min(430px, parent.height - 40px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: 14px;
+                background: Theme.gloss-soft;
+            }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                Text {
+                    text: Tr.queue_settings_title;
+                    color: Theme.fg;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                LangChip {
+                    text: Tr.schedule_enable;
+                    active: root.schedule-enabled;
+                    clicked => { root.schedule-enabled = !root.schedule-enabled; }
+                }
+
+                Text {
+                    text: Tr.schedule_hint;
+                    color: Theme.fg-dim;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: Tr.schedule_start_label;
+                            color: Theme.fg;
+                            font-size: 12px;
+                        }
+
+                        UrlInput {
+                            placeholder: "HH:MM";
+                            text <=> root.schedule-start;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: Tr.schedule_stop_label;
+                            color: Theme.fg;
+                            font-size: 12px;
+                        }
+
+                        UrlInput {
+                            placeholder: "HH:MM";
+                            text <=> root.schedule-stop;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    LangChip {
+                        text: Tr.queue_shutdown_label;
+                        active: root.queue-shutdown;
+                        clicked => { root.queue-shutdown = !root.queue-shutdown; }
+                    }
+
+                    Text {
+                        text: Tr.shutdown_hint;
+                        color: Theme.fg-dim;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    AppButton {
+                        text: Tr.close;
+                        clicked => { root.show-queue-settings = false; }
+                    }
+
+                    AppButton {
+                        text: Tr.save_schedule;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => {
+                            root.save-queue-schedule(root.schedule-enabled, root.schedule-start, root.schedule-stop, root.queue-shutdown);
+                            root.show-queue-settings = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Dialog: settings ----------
+    if root.show-settings: Modal {
+        dismiss => { root.show-settings = false; }
+
+        Rectangle {
+            width: min(600px, parent.width - 40px);
+            height: min(600px, parent.height - 40px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.card;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: 14px;
+                background: Theme.gloss-soft;
+            }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 22px;
+                spacing: 16px;
+
+                Text {
+                    text: Tr.settings_title;
+                    color: Theme.fg;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                // Download location
+                VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: Tr.settings_download_location;
+                        color: Theme.fg;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 10px;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.download-dir;
+                                color: Theme.fg;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+
+                        AppButton {
+                            text: Tr.change_folder;
+                            clicked => { root.change-folder(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                // Language
+                VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: Tr.settings_language;
+                        color: Theme.fg;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+
+                    LangPicker {
+                        options: root.languages;
+                        current: root.language;
+                        pick(code) => { root.set-language(code); }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                // Theme
+                VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: Tr.settings_theme;
+                        color: Theme.fg;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        LangChip {
+                            text: Tr.theme_dark;
+                            active: Theme.dark;
+                            clicked => { root.set-theme(true); }
+                        }
+
+                        LangChip {
+                            text: Tr.theme_light;
+                            active: !Theme.dark;
+                            clicked => { root.set-theme(false); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Droven 3.0.1";
+                        color: Theme.fg-dim;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+
+                    AppButton {
+                        text: Tr.close;
+                        bg: Theme.accent;
+                        fg: Theme.accent-fg;
+                        clicked => { root.show-settings = false; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DrovenTray inherits SystemTrayIcon {
+    in-out property <image> app-icon;
+    in property <string> tooltip-text: "Droven";
+    callback show-requested();
+    callback exit-requested();
+
+    icon: root.app-icon;
+    tooltip: root.tooltip-text;
+    title: "Droven";
+
+    clicked => { root.show-requested(); }
+
+    Menu {
+        MenuItem {
+            title: Tr.tray_open;
+            activated => { root.show-requested(); }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: Tr.tray_exit;
+            activated => { root.exit-requested(); }
+        }
+    }
+}

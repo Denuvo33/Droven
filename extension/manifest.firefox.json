@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Droven Integration",
+  "version": "3.0.1",
+  "description": "Send browser downloads to the Droven app.",
+  "icons": { "128": "logo.png" },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "rustdmneutralteams@rustdm.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  },
+  "permissions": ["downloads", "cookies", "storage", "<all_urls>"],
+  "background": { "scripts": ["background.js"], "persistent": false }
+}

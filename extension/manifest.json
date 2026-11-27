@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Droven Integration",
+  "version": "1.0.1",
+  "description": "Send browser downloads to the Droven app.",
+  "icons": { "128": "logo.png" },
+  "permissions": ["downloads", "cookies", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" }
+}

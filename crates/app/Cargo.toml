@@ -1,0 +1,26 @@
+[package]
+name = "droven"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+
+[dependencies]
+idm-core = { path = "../core" }
+slint = { version = "1", features = ["image-default-formats"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+axum = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+anyhow = "1"
+directories = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[build-dependencies]
+slint-build = "1"
