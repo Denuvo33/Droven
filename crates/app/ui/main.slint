@@ -197,9 +197,10 @@ export global Theme {
     out property <color> border-strong: dark ? #d8cbb36b : #0000003a;
     out property <color> active-bg: dark ? #d8cbb316 : #00000012;
     out property <color> soft-bg: dark ? #d8cbb31f : #ffffffcc;
+    // Fully opaque: the window must never show the desktop behind it.
     out property <brush> shell: dark
-        ? @linear-gradient(160deg, #292825e4 0%, #1e1e1cd9 45%, #161614eb 100%)
-        : @linear-gradient(160deg, #fbf9f4f2 0%, #f4f1eaeb 45%, #efece3f5 100%);
+        ? @linear-gradient(160deg, #292825 0%, #1e1e1c 45%, #161614 100%)
+        : @linear-gradient(160deg, #fbf9f4 0%, #f4f1ea 45%, #efece3 100%);
     out property <brush> gloss-soft: dark
         ? @linear-gradient(180deg, #d8cbb314 0%, #d8cbb304 40%, #00000000 100%)
         : @linear-gradient(180deg, #ffffff8c 0%, #ffffff2e 40%, #00000000 100%);
@@ -420,6 +421,65 @@ component LangChip inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Square checkbox with a label, for on/off options (shutdown, schedule, ...).
+component CheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked: false;
+    in property <bool> is-enabled: true;
+    callback clicked();
+
+    height: 30px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 9px;
+        padding-left: 2px;
+        padding-right: 2px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : Theme.border-strong;
+                background: root.checked
+                    ? Theme.accent
+                    : (root.is-enabled && touch.has-hover ? Theme.hover : transparent);
+
+                if root.checked: Text {
+                    text: "✓";
+                    color: Theme.accent-fg;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.is-enabled ? Theme.fg : Theme.fg-dim;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.is-enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.is-enabled) {
+                root.clicked();
+            }
+        }
     }
 }
 
@@ -1596,14 +1656,13 @@ export component MainWindow inherits Window {
                 if !root.detail.finished: VerticalLayout {
                     spacing: 4px;
 
-                    LangChip {
+                    CheckBox {
                         text: Tr.detail_shutdown_label;
-                        active: root.detail-shutdown && !root.queue-shutdown;
+                        checked: root.detail-shutdown && !root.queue-shutdown;
+                        is-enabled: !root.queue-shutdown;
                         clicked => {
-                            if (!root.queue-shutdown) {
-                                root.detail-shutdown = !root.detail-shutdown;
-                                root.set-item-shutdown(root.detail.id, root.detail-shutdown);
-                            }
+                            root.detail-shutdown = !root.detail-shutdown;
+                            root.set-item-shutdown(root.detail.id, root.detail-shutdown);
                         }
                     }
 
@@ -1695,9 +1754,9 @@ export component MainWindow inherits Window {
                     background: Theme.line;
                 }
 
-                LangChip {
+                CheckBox {
                     text: Tr.schedule_enable;
-                    active: root.schedule-enabled;
+                    checked: root.schedule-enabled;
                     clicked => { root.schedule-enabled = !root.schedule-enabled; }
                 }
 
@@ -1752,9 +1811,9 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 4px;
 
-                    LangChip {
+                    CheckBox {
                         text: Tr.queue_shutdown_label;
-                        active: root.queue-shutdown;
+                        checked: root.queue-shutdown;
                         clicked => { root.queue-shutdown = !root.queue-shutdown; }
                     }
 

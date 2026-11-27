@@ -21,14 +21,46 @@ use std::{
 // so it lives in a thread_local. The UI tabs only filter this model.
 thread_local! {
     static MASTER: RefCell<Option<Rc<VecModel<DownloadItem>>>> = const { RefCell::new(None) };
+    // id -> row position, rebuilt whenever rows are added or removed, so a progress
+    // tick can update its row without scanning the whole list.
+    static ROW_INDEX: RefCell<HashMap<i32, usize>> = RefCell::new(HashMap::new());
 }
 
 pub fn set_master(m: Rc<VecModel<DownloadItem>>) {
     MASTER.with(|c| *c.borrow_mut() = Some(m));
+    ROW_INDEX.with(|c| c.borrow_mut().clear());
 }
 
 fn with_model<R>(f: impl FnOnce(&VecModel<DownloadItem>) -> R) -> Option<R> {
     MASTER.with(|c| c.borrow().as_ref().map(|m| f(m)))
+}
+
+/// Rebuild the id -> row position map (after rows were inserted or removed).
+fn reindex_rows(m: &VecModel<DownloadItem>) {
+    ROW_INDEX.with(|c| {
+        let mut idx = c.borrow_mut();
+        idx.clear();
+        for i in 0..m.row_count() {
+            if let Some(it) = m.row_data(i) {
+                idx.insert(it.id, i);
+            }
+        }
+    });
+}
+
+/// Position and data of row `id`. A stale position is repaired by rebuilding the
+/// map once, instead of scanning the whole list on every progress update.
+fn find_row(m: &VecModel<DownloadItem>, id: i32) -> Option<(usize, DownloadItem)> {
+    if let Some(i) = ROW_INDEX.with(|c| c.borrow().get(&id).copied()) {
+        if let Some(it) = m.row_data(i) {
+            if it.id == id {
+                return Some((i, it));
+            }
+        }
+    }
+    reindex_rows(m);
+    let i = ROW_INDEX.with(|c| c.borrow().get(&id).copied())?;
+    m.row_data(i).map(|it| (i, it))
 }
 
 /// One download tracked by Droven (running, paused, queued, failed, or completed).
@@ -46,6 +78,9 @@ struct Job {
     from_queue: bool, // started by the queue (not manually)
     requeue: bool,    // if paused by the system, put it back in the queue
     shutdown: bool,   // turn the computer off when this one finishes
+    // Wakes the progress monitor the moment Pause/Cancel is pressed, so the download
+    // stops without waiting for the next 500 ms tick.
+    wake: Arc<tokio::sync::Notify>,
 }
 
 enum Outcome {
@@ -60,6 +95,9 @@ pub struct Manager {
     rt: tokio::runtime::Handle,
     ui: Weak<MainWindow>,
     jobs: Arc<Mutex<HashMap<i32, Job>>>,
+    // Serializes destination-path allocation, so the jobs lock is never held
+    // while the filesystem is being checked.
+    path_lock: Arc<Mutex<()>>,
     db: Arc<Db>,
     dir: Arc<Mutex<PathBuf>>,
     client: reqwest::Client,
@@ -123,6 +161,7 @@ impl Manager {
             rt,
             ui,
             jobs: Default::default(),
+            path_lock: Default::default(),
             db,
             dir: Arc::new(Mutex::new(dir)),
             client: reqwest::Client::new(),
@@ -171,6 +210,14 @@ impl Manager {
         crate::shutdown_computer();
     }
 
+    /// Delete a temporary (.part) file in the background instead of on the UI thread.
+    fn spawn_discard(&self, dest: PathBuf) {
+        if dest.as_os_str().is_empty() {
+            return;
+        }
+        self.rt.spawn_blocking(move || discard(&dest));
+    }
+
     fn reveal_new_download(&self) {
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             if crate::show_download_window(&ui) {
@@ -182,14 +229,9 @@ impl Manager {
     fn update_row(&self, id: i32, f: impl FnOnce(&mut DownloadItem) + Send + 'static) {
         let _ = self.ui.upgrade_in_event_loop(move |_ui| {
             with_model(|m| {
-                for i in 0..m.row_count() {
-                    if let Some(mut it) = m.row_data(i) {
-                        if it.id == id {
-                            f(&mut it);
-                            m.set_row_data(i, it);
-                            break;
-                        }
-                    }
+                if let Some((i, mut it)) = find_row(m, id) {
+                    f(&mut it);
+                    m.set_row_data(i, it);
                 }
             });
         });
@@ -207,6 +249,7 @@ impl Manager {
                         }
                     }
                 }
+                reindex_rows(m);
             });
         });
     }
@@ -291,6 +334,7 @@ impl Manager {
                         from_queue: false,
                         requeue: false,
                         shutdown: r.shutdown,
+                        wake: Arc::new(tokio::sync::Notify::new()),
                     },
                 );
             }
@@ -301,6 +345,7 @@ impl Manager {
             for it in items {
                 m.push(it);
             }
+            reindex_rows(m);
         });
         self.refresh_queue_ui();
     }
@@ -459,6 +504,7 @@ impl Manager {
                 from_queue: false,
                 requeue: false,
                 shutdown: false,
+                wake: Arc::new(tokio::sync::Notify::new()),
             },
         );
 
@@ -483,7 +529,8 @@ impl Manager {
                         queued,
                         failed: false,
                     },
-                )
+                );
+                reindex_rows(m);
             });
         });
 
@@ -500,6 +547,7 @@ impl Manager {
         if let Some(job) = self.jobs.lock().unwrap().get(&id) {
             if job.running {
                 job.handle.pause.store(true, Relaxed);
+                job.wake.notify_one();
                 self.update_row(id, |it| it.status = "pausing".into());
             }
         }
@@ -515,16 +563,21 @@ impl Manager {
         let Some(job) = jobs.get(&id) else { return };
 
         if job.running {
-            // Running: signal it; the download task deletes the temporary file.
+            // Running: signal the task, then drop the row right away so the click feels instant.
+            // The task deletes the temporary file in the background and `finish` removes the job.
             job.handle.cancel.store(true, Relaxed);
-            self.update_row(id, |it| it.status = "cancelling".into());
+            job.wake.notify_one();
+            drop(jobs);
+            self.db.delete(id);
+            self.remove_rows(vec![id]);
+            self.refresh_queue_ui();
             return;
         }
 
-        // Paused / queued / failed: no task, delete the temporary file directly then drop the row.
+        // Paused / queued / failed: no task, so delete the temporary file in the background.
         if let Some(job) = jobs.remove(&id) {
             drop(jobs);
-            discard(&job.req.dest);
+            self.spawn_discard(job.req.dest);
             self.db.delete(id);
             self.remove_rows(vec![id]);
             self.refresh_queue_ui();
@@ -541,7 +594,7 @@ impl Manager {
         if let Some(job) = jobs.remove(&id) {
             drop(jobs);
             if !job.done {
-                discard(&job.req.dest); // not finished: clean up the temporary file
+                self.spawn_discard(job.req.dest); // not finished: clean up the temporary file
             }
             self.db.delete(id);
             self.remove_rows(vec![id]);
@@ -623,15 +676,10 @@ impl Manager {
         let mut status = String::new();
         let mut error = String::new();
         with_model(|m| {
-            for i in 0..m.row_count() {
-                if let Some(r) = m.row_data(i) {
-                    if r.id == id {
-                        name = r.name.to_string();
-                        status = r.status.to_string();
-                        error = r.error.to_string();
-                        break;
-                    }
-                }
+            if let Some((_, r)) = find_row(m, id) {
+                name = r.name.to_string();
+                status = r.status.to_string();
+                error = r.error.to_string();
             }
         });
 
@@ -740,6 +788,8 @@ impl Manager {
 
     /// Run (or resume) the download for job `id`.
     fn run(&self, id: i32, from_queue: bool) {
+        // Fresh wake-up signal for this round (Pause/Cancel rings it).
+        let wake = Arc::new(tokio::sync::Notify::new());
         let (req, handle, resolved) = {
             let mut jobs = self.jobs.lock().unwrap();
             let Some(job) = jobs.get_mut(&id) else { return };
@@ -752,6 +802,7 @@ impl Manager {
             job.requeue = false;
             job.handle = DownloadHandle::default(); // fresh pause/cancel flags for this round
             job.handle.speed_limit.store(job.limit_kb * 1024, Relaxed);
+            job.wake = wake.clone();
             (job.req.clone(), job.handle.clone(), job.resolved)
         };
 
@@ -779,12 +830,22 @@ impl Manager {
                         let dir = this.dir().join(category);
                         let _ = std::fs::create_dir_all(&dir);
 
+                        // The filesystem check below (`exists()`) can be slow on a disk that is
+                        // busy writing a big download, so it must never run while holding the
+                        // jobs lock: Pause / Cancel on the UI thread wait on that lock and the
+                        // whole window would stop responding.
                         let dest = {
-                            let mut jobs = this.jobs.lock().unwrap();
-                            let dest = unique_path_with(&dir, &name, |p| {
-                                jobs.values().any(|j| j.req.dest == p)
-                            });
-                            if let Some(j) = jobs.get_mut(&id) {
+                            let _alloc = this.path_lock.lock().unwrap();
+                            let taken: Vec<PathBuf> = this
+                                .jobs
+                                .lock()
+                                .unwrap()
+                                .values()
+                                .map(|j| j.req.dest.clone())
+                                .collect();
+                            let dest =
+                                unique_path_with(&dir, &name, |p| taken.iter().any(|d| d == p));
+                            if let Some(j) = this.jobs.lock().unwrap().get_mut(&id) {
                                 j.req.dest = dest.clone();
                                 j.resolved = true;
                                 j.category = category;
@@ -823,35 +884,46 @@ impl Manager {
             let mut ticks = 0u32;
             let mut stop_since: Option<std::time::Instant> = None;
             let mut tick = tokio::time::interval(Duration::from_millis(500));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             while !task.is_finished() {
-                tick.tick().await;
+                // Normal tick every 500 ms, but Pause/Cancel wakes this loop at once
+                // (instead of up to 500 ms later).
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    _ = wake.notified() => tick.reset(),
+                }
+
                 let done = handle.downloaded.load(Relaxed);
                 let total = handle.total.load(Relaxed);
                 let speed = done.saturating_sub(last) * 2; // interval 500 ms
                 last = done;
 
-                ticks += 1;
-                if ticks % 4 == 0 {
-                    this.db.set_progress(id, done, total); // save progress every ~2 seconds
-                }
-
                 let cancelling = handle.cancel.load(Relaxed);
                 let pausing = handle.pause.load(Relaxed);
 
                 // Safety net: pause/cancel was requested but the task hasn't stopped
-                // (e.g. a stuck server) -> force-stop after 3 seconds.
+                // (e.g. a stuck server) -> force-stop after 1.5 seconds.
                 if cancelling || pausing {
                     let since = *stop_since.get_or_insert_with(std::time::Instant::now);
-                    if since.elapsed() > Duration::from_secs(3) {
+                    if since.elapsed() > Duration::from_millis(1500) {
                         task.abort();
                         break;
                     }
                 }
 
+                // A cancelled row is already gone from the list: refreshing it would just
+                // rebuild the row index, and its progress is about to be thrown away.
+                if cancelling {
+                    continue;
+                }
+
+                ticks += 1;
+                if ticks % 4 == 0 && !pausing {
+                    this.db.set_progress(id, done, total); // save progress every ~2 seconds
+                }
+
                 this.update_row(id, move |it| {
-                    it.status = if cancelling {
-                        "cancelling".into()
-                    } else if pausing {
+                    it.status = if pausing {
                         "pausing".into()
                     } else {
                         "downloading".into()
@@ -874,7 +946,7 @@ impl Manager {
                 Err(e) => {
                     if handle.cancel.load(Relaxed) {
                         tokio::time::sleep(Duration::from_millis(300)).await; // give the file time to close
-                        discard(&cleanup_dest);
+                        this.spawn_discard(cleanup_dest); // delete the .part off the runtime threads
                         Outcome::Cancelled
                     } else if handle.pause.load(Relaxed) {
                         Outcome::Paused // latest progress is already in the .part.json file

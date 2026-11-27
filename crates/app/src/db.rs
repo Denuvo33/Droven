@@ -6,6 +6,7 @@ use std::{
         atomic::{AtomicI32, Ordering::Relaxed},
         Mutex,
     },
+    time::Duration,
 };
 
 /// One history row.
@@ -38,6 +39,13 @@ impl Db {
         let conn = Connection::open(path)
             .or_else(|_| Connection::open_in_memory())
             .expect("Could not open SQLite");
+
+        // WAL + NORMAL keeps progress updates from fsync-ing on every write. With the
+        // default rollback journal, a single UPDATE could block for seconds while a big
+        // download saturates the disk, and the UI thread waits on this connection.
+        let _ = conn.query_row::<String, _, _>("PRAGMA journal_mode=WAL", [], |r| r.get(0));
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        let _ = conn.busy_timeout(Duration::from_secs(5));
 
         let _ = conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS downloads (

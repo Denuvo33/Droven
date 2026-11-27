@@ -27,15 +27,9 @@ use std::{
 #[cfg(windows)]
 mod winapi {
     use std::os::raw::{c_int, c_void};
-    use std::sync::atomic::{AtomicBool, AtomicIsize};
 
     pub type Hwnd = *mut c_void;
-    pub type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
     pub type EnumProc = unsafe extern "system" fn(Hwnd, isize) -> c_int;
-
-    pub static USE_ACCENT_FALLBACK: AtomicBool = AtomicBool::new(false);
-    pub static ORIGINAL_WNDPROC: AtomicIsize = AtomicIsize::new(0);
-    pub static SUBCLASSED_HWND: AtomicIsize = AtomicIsize::new(0);
 
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -48,29 +42,6 @@ mod winapi {
         pub fn ShowWindow(hWnd: Hwnd, nCmdShow: c_int) -> c_int;
         pub fn SetForegroundWindow(hWnd: Hwnd) -> c_int;
         pub fn FlashWindow(hWnd: Hwnd, bInvert: c_int) -> c_int;
-        pub fn CallWindowProcW(
-            lpPrevWndFunc: WndProc,
-            hWnd: Hwnd,
-            Msg: u32,
-            wParam: usize,
-            lParam: isize,
-        ) -> isize;
-    }
-
-    #[cfg(target_pointer_width = "64")]
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        pub fn GetWindowLongPtrW(hWnd: Hwnd, nIndex: c_int) -> isize;
-        pub fn SetWindowLongPtrW(hWnd: Hwnd, nIndex: c_int, dwNewLong: isize) -> isize;
-    }
-
-    #[cfg(target_pointer_width = "32")]
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        #[link_name = "GetWindowLongW"]
-        pub fn GetWindowLongPtrW(hWnd: Hwnd, nIndex: c_int) -> isize;
-        #[link_name = "SetWindowLongW"]
-        pub fn SetWindowLongPtrW(hWnd: Hwnd, nIndex: c_int, dwNewLong: isize) -> isize;
     }
 
     #[link(name = "dwmapi")]
@@ -86,23 +57,6 @@ mod winapi {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         pub fn GetCurrentThreadId() -> u32;
-        pub fn GetModuleHandleW(lpModuleName: *const u16) -> *mut c_void;
-        pub fn GetProcAddress(hModule: *mut c_void, lpProcName: *const u8) -> *const c_void;
-    }
-
-    #[repr(C)]
-    pub struct AccentPolicy {
-        pub accent_state: i32,
-        pub accent_flags: i32,
-        pub gradient_color: u32,
-        pub animation_id: i32,
-    }
-
-    #[repr(C)]
-    pub struct WindowCompositionAttributeData {
-        pub attribute: i32,
-        pub data: *mut c_void,
-        pub size: usize,
     }
 }
 
@@ -219,118 +173,6 @@ fn bring_to_front() -> bool {
 }
 
 #[cfg(windows)]
-fn set_blur(hwnd: winapi::Hwnd, enable: bool) {
-    use std::os::raw::c_void;
-
-    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMSBT_NONE: i32 = 1;
-    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
-
-    const WCA_ACCENT_POLICY: i32 = 19;
-    const ACCENT_DISABLED: i32 = 0;
-    const ACCENT_ENABLE_ACRYLICBLURBEHIND: i32 = 4;
-    const ACCENT_FLAG_BLUR_BEHIND: i32 = 2;
-
-    unsafe {
-        let tint: u32 = if THEME_DARK.load(Ordering::Relaxed) {
-            0x660e_1010
-        } else {
-            0x66f2_efe9
-        };
-
-        if !winapi::USE_ACCENT_FALLBACK.load(Ordering::Relaxed) {
-            let backdrop = if enable {
-                DWMSBT_TRANSIENTWINDOW
-            } else {
-                DWMSBT_NONE
-            };
-            let hr = winapi::DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                &backdrop as *const _ as *const c_void,
-                4,
-            );
-            if hr >= 0 {
-                return;
-            }
-            winapi::USE_ACCENT_FALLBACK.store(true, Ordering::Relaxed);
-        }
-
-        let user32: Vec<u16> = "user32.dll".encode_utf16().chain(std::iter::once(0)).collect();
-        let module = winapi::GetModuleHandleW(user32.as_ptr());
-        if module.is_null() {
-            return;
-        }
-        let proc_name = b"SetWindowCompositionAttribute\0";
-        let proc = winapi::GetProcAddress(module, proc_name.as_ptr());
-        if proc.is_null() {
-            return;
-        }
-        let set_composition: unsafe extern "system" fn(
-            winapi::Hwnd,
-            *mut winapi::WindowCompositionAttributeData,
-        ) -> i32 = std::mem::transmute(proc);
-
-        let mut policy = winapi::AccentPolicy {
-            accent_state: if enable {
-                ACCENT_ENABLE_ACRYLICBLURBEHIND
-            } else {
-                ACCENT_DISABLED
-            },
-            accent_flags: if enable { ACCENT_FLAG_BLUR_BEHIND } else { 0 },
-            gradient_color: if enable { tint } else { 0 },
-            animation_id: 0,
-        };
-        let mut data = winapi::WindowCompositionAttributeData {
-            attribute: WCA_ACCENT_POLICY,
-            data: &mut policy as *mut _ as *mut c_void,
-            size: std::mem::size_of::<winapi::AccentPolicy>(),
-        };
-        let _ = set_composition(hwnd, &mut data);
-    }
-}
-
-#[cfg(windows)]
-unsafe extern "system" fn drag_window_proc(
-    hwnd: winapi::Hwnd,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize {
-    match msg {
-        0x0231 => set_blur(hwnd, false),
-        0x0232 => set_blur(hwnd, true),
-        _ => {}
-    }
-
-    let previous: winapi::WndProc =
-        std::mem::transmute(winapi::ORIGINAL_WNDPROC.load(Ordering::Relaxed));
-    winapi::CallWindowProcW(previous, hwnd, msg, wparam, lparam)
-}
-
-#[cfg(windows)]
-unsafe fn install_drag_hook(hwnd: winapi::Hwnd) {
-    const GWLP_WNDPROC: i32 = -4;
-
-    if winapi::SUBCLASSED_HWND.load(Ordering::Relaxed) == hwnd as isize {
-        return;
-    }
-    let previous = winapi::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
-    if previous == 0 {
-        return;
-    }
-    winapi::ORIGINAL_WNDPROC.store(previous, Ordering::Relaxed);
-    let hooked = winapi::SetWindowLongPtrW(
-        hwnd,
-        GWLP_WNDPROC,
-        drag_window_proc as *const () as isize,
-    );
-    if hooked != 0 {
-        winapi::SUBCLASSED_HWND.store(hwnd as isize, Ordering::Relaxed);
-    }
-}
-
-#[cfg(windows)]
 fn apply_window_effects() {
     use std::os::raw::c_void;
 
@@ -369,9 +211,6 @@ fn apply_window_effects() {
             &border as *const _ as *const c_void,
             4,
         );
-
-        set_blur(hwnd, true);
-        install_drag_hook(hwnd);
     }
 }
 
